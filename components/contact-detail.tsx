@@ -10,13 +10,13 @@ import styles from "./contact-detail.module.css";
 const date = new Intl.DateTimeFormat("es-ES", { dateStyle: "medium", timeStyle: "short" });
 const channels: { value: HistoryChannel; label: string }[] = [
   { value: "all", label: "Toda la actividad" }, { value: "transactional", label: "Transaccionales" },
-  { value: "campaign", label: "Campañas" }, { value: "subscription", label: "Suscripciones" },
+  { value: "campaign", label: "Campañas" }, { value: "subscription", label: "Contacto y suscripciones" },
 ];
 
 export function ContactDetailView({ contactId }: { contactId: string }) {
   const [channel, setChannel] = useState<HistoryChannel>("all");
   return <div className={styles.detail}>
-    <Link href="/suscriptores" className="button button-secondary"><ArrowLeft size={16} /> Suscriptores</Link>
+    <Link href="/contactos" className="button button-secondary"><ArrowLeft size={16} /> Contactos</Link>
     <ContactHistory key={`${contactId}:${channel}`} contactId={contactId} channel={channel} setChannel={setChannel} />
   </div>;
 }
@@ -48,7 +48,7 @@ function ContactHistory({ contactId, channel, setChannel }: {
   }
   return <>
     {result && <section className={styles.profile}>
-      <div><p className={styles.eyebrow}>Detalle del suscriptor</p>
+      <div><p className={styles.eyebrow}>Detalle del contacto</p>
         <h1>{`${result.contact.first_name} ${result.contact.last_name}`.trim() || result.contact.email}</h1>
         <p>{result.contact.email}</p>
       </div>
@@ -58,9 +58,10 @@ function ContactHistory({ contactId, channel, setChannel }: {
         <div><dt>Origen</dt><dd>{result.contact.source || "—"}</dd></div>
         {result.contact.phone && <div><dt>Teléfono</dt><dd>{result.contact.phone}</dd></div>}
       </dl>
+      <p className={styles.note}>Recibir correos transaccionales no implica consentimiento de marketing. Cada audiencia mantiene su propia suscripción.</p>
       <div className={styles.audiences}>
         {result.contact.subscriptions.map(subscription => <span key={subscription.id}>{subscription.name} · {contactStatusLabel(subscription.status)}</span>)}
-        {!result.contact.subscriptions.length && <span>Sin suscripciones a audiencias</span>}
+        {!result.contact.subscriptions.length && <span>Sin audiencias · Sin suscripción de marketing</span>}
       </div>
     </section>}
     <section className={styles.history} aria-label="Histórico de acciones" aria-busy={loading}>
@@ -81,7 +82,7 @@ function ContactHistory({ contactId, channel, setChannel }: {
               {(event.campaign_name || event.list_name || event.subject) && <p>{event.campaign_name ? `Campaña «${event.campaign_name}»` : event.list_name || event.subject}</p>}
               {event.campaign_name && event.subject && <p className={styles.note}>{event.subject}</p>}
               <div className={styles.metadata}>
-                <span>{channels.find(option => option.value === event.channel)?.label}</span>
+                <span>{event.type === "contact_created" ? "Contacto" : channels.find(option => option.value === event.channel)?.label}</span>
                 {event.is_automated && <span>Actividad automática</span>}
                 {event.matched_by_email && <span>Asociado por email</span>}
                 {event.link_url && <span>Destino: {event.link_url}</span>}

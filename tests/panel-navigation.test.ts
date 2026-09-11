@@ -27,3 +27,10 @@ test("unknown and nested paths are not mistaken for panel sections", () => {
   assert.equal(panelSectionFromPathname("/desconocida"), null);
   assert.equal(panelSectionFromPathname("/plantillas/nueva"), null);
 });
+
+test("contacts replaces subscriber navigation while old links remain valid", () => {
+  assert.equal(panelPath("contacts"),"/contactos");
+  assert.equal(panelSectionFromPathname("/contactos"),"contacts");
+  assert.equal(panelSectionFromPathname("/contactos/11111111-1111-4111-8111-111111111111"),"contacts");
+  assert.equal(panelSectionFromPathname("/suscriptores"),"contacts");
+});

@@ -6,6 +6,7 @@ import { env } from "./config";
 import { resolveStorageKey } from "./assets";
 import { readContent, storeContent } from "./content-storage";
 import { sql } from "./db";
+import { ensureTransactionalContact, TransactionalContactError } from "./transactional-contacts";
 import { buildTransactionalTrackedHtml, eventKey, personalize, type Personalization } from "./email";
 import { getTransactionalQueue } from "./queue";
 import { senderIsAllowed } from "./deliverability";
@@ -223,10 +224,6 @@ export async function acceptTransactionalMessage(input: TransactionalSendInput, 
     SELECT reason FROM suppressions WHERE lower(email)=lower(${input.to.email}) AND scope IN ('transactional','all') AND status='active' LIMIT 1
   `;
   if (suppression) throw new TransactionalError(`Destinatario suprimido: ${suppression.reason}`, 422, "recipient_suppressed");
-  const [matchedContact] = await sql<{id:string}[]>`
-    SELECT id FROM contacts WHERE lower(email)=lower(${input.to.email})
-      AND merged_into_contact_id IS NULL AND anonymized_at IS NULL LIMIT 1
-  `;
 
   const config = await settings();
   if(config.global_sending_paused)throw new TransactionalError("Los envíos están pausados globalmente por un administrador",503,"sending_paused");
@@ -272,13 +269,14 @@ export async function acceptTransactionalMessage(input: TransactionalSendInput, 
   let message: MessageRow;
   try {
     [message] = await sql.begin(async (tx) => {
+      const contactId = await ensureTransactionalContact(tx,input.to.email,input.to.name);
       const [created] = await tx<MessageRow[]>`
         INSERT INTO outbound_messages (
           id, kind, contact_id, template_version_id, to_email, to_name, from_email, from_name, reply_to, subject,
           status, html_blob_id, text_blob_id, mime_blob_id, mime_byte_size, variables, metadata, track_opens, track_clicks,
           idempotency_scope, idempotency_key, request_hash, batch_id, batch_position, accepted_at, queued_at
         ) VALUES (
-          ${messageId}, 'transactional', ${matchedContact?.id ?? null}, ${content.templateVersionId}, ${input.to.email}, ${input.to.name ?? ""},
+          ${messageId}, 'transactional', ${contactId}, ${content.templateVersionId}, ${input.to.email}, ${input.to.name ?? ""},
           ${fromEmail}, ${fromName}, ${replyTo}, ${content.subject}, 'queued', ${htmlBlob.id}, ${textBlob.id}, ${mimeBlob.id}, ${mimeByteSize},
           ${tx.json(storedVariables)}, ${tx.json(storedMetadata)}, ${trackOpens}, ${trackClicks},
           ${scope}, ${idempotencyKey}, ${hash}, ${placement?.batchId??null}, ${placement?.position??null}, ${acceptedAt}, now()
@@ -296,6 +294,7 @@ export async function acceptTransactionalMessage(input: TransactionalSendInput, 
       return [created];
     });
   } catch (error) {
+    if (error instanceof TransactionalContactError) throw new TransactionalError(error.message,422,"recipient_suppressed");
     if ((error as { code?: string }).code !== "23505") throw error;
     const [concurrent] = await sql<MessageRow[]>`SELECT * FROM outbound_messages WHERE idempotency_scope=${scope} AND idempotency_key=${idempotencyKey}`;
     if (!concurrent || concurrent.request_hash !== hash) throw new TransactionalError("Idempotency-Key ya se usó con otro contenido", 409, "idempotency_conflict");

@@ -16,7 +16,7 @@ export function decodeHistoryCursor(value: string | null): { at: string; id: str
 export async function contactHistory(contactId: string, channel: HistoryChannel, cursor: ReturnType<typeof decodeHistoryCursor>) {
   const [contact] = await sql`SELECT id,email,first_name,last_name,status,source,created_at,phone,
     anonymized_at,merged_into_contact_id FROM contacts WHERE id=${contactId}`;
-  if (!contact) return { error: "Suscriptor no encontrado", status: 404 } as const;
+  if (!contact) return { error: "Contacto no encontrado", status: 404 } as const;
   if (contact.anonymized_at || contact.merged_into_contact_id)
     return { error: "Este contacto fue anonimizado o fusionado", status: 410 } as const;
   // Cast cursor timestamps through text so the driver preserves PostgreSQL microseconds.

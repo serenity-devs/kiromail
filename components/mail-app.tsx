@@ -968,7 +968,7 @@ type AppData = {
 };
 const nav: { id: Section; label: string; icon: typeof Mail }[] = [
   { id: "dashboard", label: "Inicio", icon: LayoutDashboard },
-  { id: "contacts", label: "Suscriptores", icon: ContactRound },
+  { id: "contacts", label: "Contactos", icon: ContactRound },
   { id: "audiences", label: "Audiencias", icon: ListFilter },
   { id: "templates", label: "Plantillas", icon: FileText },
   { id: "transactional", label: "Transaccionales", icon: MailCheck },
@@ -1444,7 +1444,7 @@ function Dashboard({
               className="button button-secondary"
               onClick={() => go("contacts")}
             >
-              <Upload size={16} /> Importar suscriptores
+              <Upload size={16} /> Importar contactos
             </button>
             <button className="button button-primary" onClick={compose}>
               <Sparkles size={16} /> Crear campaña
@@ -1457,7 +1457,7 @@ function Dashboard({
           icon={Users}
           label="Suscriptores activos"
           value={number.format(overview.subscribed)}
-          detail={`${number.format(overview.contacts - overview.subscribed)} no enviables`}
+          detail={`${number.format(overview.contacts - overview.subscribed)} contactos fuera del envío de marketing`}
           tone="forest"
         />
         <Metric
@@ -1799,27 +1799,28 @@ function ContactsView({ data, refresh, notify }: ViewProps) {
   const [bulkOpen, setBulkOpen] = useState(false);
   const [mergeOpen, setMergeOpen] = useState(false);
   const [privacyContact, setPrivacyContact] = useState<Contact | null>(null);
-  const filtered = useMemo(
-    () =>
-      data.contacts.filter((contact) => {
-        const haystack =
-          `${contact.first_name} ${contact.last_name} ${contact.email} ${contact.custom_fields?.city ?? ""} ${contact.custom_fields?.country ?? ""}`.toLowerCase();
-        const matchesStatus =
-          status === "all" ||
-          (status === "active"
-            ? contact.status === "active" &&
-              contact.lists.some((item) => item.status === "active")
-            : status === "unsubscribed"
-              ? contact.lists.some((item) => item.status === "unsubscribed")
-              : contact.status === status);
-        return (
-          haystack.includes(query.toLowerCase()) &&
-          matchesStatus &&
-          (list === "all" || contact.lists.some((item) => item.id === list))
-        );
-      }),
-    [data.contacts, query, status, list],
-  );
+  const [filtered, setFiltered] = useState<Contact[]>([]);
+  const [total, setTotal] = useState(0);
+  const [offset, setOffset] = useState(0);
+  const [loadingContacts, setLoadingContacts] = useState(true);
+  const [contactError, setContactError] = useState("");
+  useEffect(() => {
+    const controller = new AbortController();
+    // Loading and selection belong to the server-owned result page.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setLoadingContacts(true);
+    setSelected([]);
+    setContactError("");
+    const timer = setTimeout(() => {
+      const params = new URLSearchParams({ q: query, status, offset: String(offset) });
+      if (list !== "all") params.set("list",list);
+      apiRequest<{contacts:Contact[];total:number}>(`/api/contacts?${params}`, {signal:controller.signal})
+        .then(result => { setFiltered(result.contacts); setTotal(result.total); })
+        .catch(error => { if (!controller.signal.aborted) { setFiltered([]); setContactError(error.message); } })
+        .finally(() => { if (!controller.signal.aborted) setLoadingContacts(false); });
+    },200);
+    return () => { clearTimeout(timer); controller.abort(); };
+  },[query,status,list,offset,data.contacts]);
   const allFilteredSelected =
     filtered.length > 0 &&
     filtered.every((contact) => selected.includes(contact.id));
@@ -1840,9 +1841,9 @@ function ContactsView({ data, refresh, notify }: ViewProps) {
   return (
     <>
       <PageIntro
-        eyebrow="Newsletter"
-        title="Suscriptores"
-        text="Tu audiencia, su consentimiento y sus suscripciones en un solo lugar."
+        eyebrow="Personas"
+        title="Contactos"
+        text="Contactos de marketing y transaccionales. Estar aquí no implica consentimiento de marketing; las suscripciones se gestionan por audiencia."
         actions={
           <>
             {selected.length === 2 && (
@@ -1877,7 +1878,7 @@ function ContactsView({ data, refresh, notify }: ViewProps) {
               className="button button-primary"
               onClick={() => setEditing("new")}
             >
-              <Plus size={16} /> Nuevo suscriptor
+              <Plus size={16} /> Nuevo contacto
             </button>
           </>
         }
@@ -1890,24 +1891,7 @@ function ContactsView({ data, refresh, notify }: ViewProps) {
           <strong>{number.format(data.overview.subscribed)}</strong> con
           suscripción activa
         </span>
-        <span>
-          <strong>
-            {number.format(
-              data.contacts.filter((item) =>
-                item.lists.some((own) => own.status === "unsubscribed"),
-              ).length,
-            )}
-          </strong>{" "}
-          con alguna baja
-        </span>
-        <span>
-          <strong>
-            {number.format(
-              data.contacts.filter((item) => item.status === "bounced").length,
-            )}
-          </strong>{" "}
-          rebotes
-        </span>
+
       </div>
       <section className="panel table-panel">
         <div className="table-tools">
@@ -1916,25 +1900,27 @@ function ContactsView({ data, refresh, notify }: ViewProps) {
             <input
               placeholder="Buscar por nombre, correo o ubicación…"
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              onChange={(e) => {setQuery(e.target.value); setOffset(0);}}
             />
           </label>
           <select
-            aria-label="Filtrar suscriptores por estado"
+            aria-label="Filtrar contactos por estado"
             value={status}
-            onChange={(e) => setStatus(e.target.value)}
+            onChange={(e) => {setStatus(e.target.value); setOffset(0);}}
           >
             <option value="all">Todos los estados</option>
             <option value="active">Con suscripción activa</option>
+            <option value="no_audiences">Sin audiencias</option>
+            <option value="no_active_subscription">Sin suscripción activa</option>
             <option value="unsubscribed">Con alguna baja</option>
             <option value="bounced">Rebotes</option>
             <option value="complained">Quejas</option>
             <option value="blocked">Bloqueados</option>
           </select>
           <select
-            aria-label="Filtrar suscriptores por lista"
+            aria-label="Filtrar contactos por lista"
             value={list}
-            onChange={(e) => setList(e.target.value)}
+            onChange={(e) => {setList(e.target.value); setOffset(0);}}
           >
             <option value="all">Todas las listas</option>
             {data.lists.map((item) => (
@@ -1970,12 +1956,12 @@ function ContactsView({ data, refresh, notify }: ViewProps) {
                 <th className="select-cell">
                   <input
                     type="checkbox"
-                    aria-label="Seleccionar resultados"
+                    aria-label="Seleccionar esta página"
                     checked={allFilteredSelected}
                     onChange={toggleFiltered}
                   />
                 </th>
-                <th>Suscriptor</th>
+                <th>Contacto</th>
                 <th>Ubicación</th>
                 <th>Suscripciones</th>
                 <th>Estado global</th>
@@ -1984,7 +1970,7 @@ function ContactsView({ data, refresh, notify }: ViewProps) {
               </tr>
             </thead>
             <tbody>
-              {filtered.map((contact) => (
+              {!loadingContacts && filtered.map((contact) => (
                 <tr
                   key={contact.id}
                   className={
@@ -2003,7 +1989,7 @@ function ContactsView({ data, refresh, notify }: ViewProps) {
                     <Link
                       className="contact-cell"
                       style={{ textDecoration: "none" }}
-                      href={`/suscriptores/${contact.id}`}
+                      href={`/contactos/${contact.id}`}
                     >
                       <span className="contact-avatar">
                         {(
@@ -2029,6 +2015,7 @@ function ContactsView({ data, refresh, notify }: ViewProps) {
                   </td>
                   <td>
                     <div className="token-list">
+                      {!contact.lists.length && <span className="muted">Sin audiencias</span>}
                       {contact.lists.slice(0, 3).map((item) => (
                         <span
                           key={item.id}
@@ -2075,14 +2062,19 @@ function ContactsView({ data, refresh, notify }: ViewProps) {
             </tbody>
           </table>
         </div>
-        {!filtered.length && (
+        {!loadingContacts && !filtered.length && !contactError && (
           <div className="table-empty">
             <Search size={22} />
-            <p>No hay suscriptores que coincidan.</p>
+            <p>No hay contactos que coincidan.</p>
           </div>
         )}
+        {contactError && <p role="alert" className="form-error">{contactError} <button className="text-button" onClick={() => void refresh()}>Reintentar</button></p>}
         <div className="table-footer">
-          Mostrando {filtered.length} de {data.contacts.length} suscriptores
+          {loadingContacts ? "Cargando contactos…" : `Mostrando ${filtered.length ? offset+1 : 0}–${offset+filtered.length} de ${total} contactos`}
+          <div className="row-actions">
+            <button className="button button-secondary" disabled={loadingContacts || offset===0} onClick={() => setOffset(Math.max(0,offset-50))}>Anterior</button>
+            <button className="button button-secondary" disabled={loadingContacts || offset+50>=total} onClick={() => setOffset(offset+50)}>Siguiente</button>
+          </div>
         </div>
       </section>
       {editing && (
@@ -2131,7 +2123,7 @@ function ContactsView({ data, refresh, notify }: ViewProps) {
       {mergeOpen && selected.length === 2 && (
         <ContactMergeModal
           contacts={selected
-            .map((id) => data.contacts.find((contact) => contact.id === id))
+            .map((id) => filtered.find((contact) => contact.id === id))
             .filter((contact): contact is Contact => Boolean(contact))}
           close={() => setMergeOpen(false)}
           done={async (message) => {
@@ -2976,7 +2968,7 @@ function ListSubscriptionsView({
               {subscriptions.map((item) => (
                 <tr key={item.id}>
                   <td>
-                    <Link className="list-subscriber-cell" style={{ textDecoration: "none" }} href={`/suscriptores/${item.contact_id}`}>
+                    <Link className="list-subscriber-cell" style={{ textDecoration: "none" }} href={`/contactos/${item.contact_id}`}>
                       <span className="contact-avatar">
                         {(item.first_name[0] || item.email[0]).toUpperCase()}
                       </span>
@@ -10347,7 +10339,7 @@ function ContactModal({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
-      await done(contact ? "Suscriptor actualizado" : "Suscriptor creado");
+      await done(contact ? "Contacto actualizado" : "Contacto creado");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Error");
       setSaving(false);
@@ -10355,8 +10347,8 @@ function ContactModal({
   }
   return (
     <Modal
-      title={contact ? "Editar suscriptor" : "Nuevo suscriptor"}
-      eyebrow="Newsletter"
+      title={contact ? "Editar contacto" : "Nuevo contacto"}
+      eyebrow="Contacto"
       close={close}
     >
       <form
@@ -10451,7 +10443,9 @@ function ContactModal({
               <span>
                 <small>Origen</small>
                 <strong>
-                  {contact.source === "csv"
+                  {contact.source === "transactional"
+                    ? "Correo transaccional"
+                    : contact.source === "csv"
                     ? "Importación CSV"
                     : contact.source === "api"
                       ? "API"
@@ -10476,7 +10470,7 @@ function ContactModal({
         <ModalActions
           close={close}
           saving={saving}
-          label={contact ? "Guardar cambios" : "Crear suscriptor"}
+          label={contact ? "Guardar cambios" : "Crear contacto"}
         />
       </form>
     </Modal>
@@ -10890,7 +10884,7 @@ function ImportModal({
     );
   return (
     <Modal
-      title="Importar suscriptores"
+      title="Importar contactos"
       eyebrow={preview ? "Mapeo y consentimiento" : "Archivo CSV"}
       close={close}
       wide={Boolean(preview)}
@@ -11104,7 +11098,7 @@ function ExportModal({
     }
   }
   return (
-    <Modal title="Exportar suscriptores" eyebrow="CSV UTF-8" close={close}>
+    <Modal title="Exportar contactos" eyebrow="CSV UTF-8" close={close}>
       {job ? (
         <div className="modal-form job-progress">
           <div className={`job-state ${job.status}`}>
@@ -11272,7 +11266,7 @@ function BulkContactsModal({
     return (
       <Modal
         title="Operación masiva"
-        eyebrow={`${contactIds.length} suscriptores`}
+        eyebrow={`${contactIds.length} contactos`}
         close={close}
       >
         <div className="modal-form job-progress">
@@ -11339,7 +11333,7 @@ function BulkContactsModal({
     );
   return (
     <Modal
-      title="Acción sobre suscriptores"
+      title="Acción sobre contactos"
       eyebrow={`${contactIds.length} seleccionados`}
       close={close}
     >

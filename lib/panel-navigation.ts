@@ -1,6 +1,6 @@
 export const panelSectionPaths = {
   dashboard: "/",
-  contacts: "/suscriptores",
+  contacts: "/contactos",
   audiences: "/audiencias",
   templates: "/plantillas",
   transactional: "/transaccionales",
@@ -24,7 +24,7 @@ export function panelPath(section: PanelSection) {
 }
 
 export function panelSectionFromSlug(slug: string) {
-  return sectionBySlug.get(slug) ?? null;
+  return slug === "suscriptores" ? "contacts" : sectionBySlug.get(slug) ?? null;
 }
 
 export function panelSectionFromPathname(pathname: string) {
@@ -33,6 +33,6 @@ export function panelSectionFromPathname(pathname: string) {
     .replace(/\/$/, "") || "/";
   if (normalized === "/") return "dashboard" as const;
   const parts = normalized.slice(1).split("/");
-  if (parts.length === 2 && parts[0] === "suscriptores" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(parts[1])) return "contacts";
+  if (parts.length === 2 && ["contactos","suscriptores"].includes(parts[0]) && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(parts[1])) return "contacts";
   return parts.length === 1 ? panelSectionFromSlug(parts[0]) : null;
 }

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { authenticateApiRequest } from "@/lib/api-auth";
 import { anonymizeContact, assertEmailMayBeStored } from "@/lib/contact-privacy";
 import { sql } from "@/lib/db";
+import { contactList } from "@/lib/contact-list";
 import { suggestEmailCorrection } from "@/lib/email-quality";
 import { apiError, requireApiSession } from "@/lib/http";
 
@@ -115,4 +116,16 @@ export async function DELETE(request: Request) {
   } catch (error) {
     return apiError(error);
   }
+}
+
+export async function GET(request: Request) {
+  const unauthorized = await requireApiSession("contacts:read");
+  if (unauthorized) return unauthorized;
+  try {
+    const input = z.object({ q: z.string().max(200).default(""),
+      status: z.enum(["all","active","no_audiences","no_active_subscription","unsubscribed","bounced","complained","blocked"]).default("all"),
+      list: z.string().uuid().optional(), offset: z.coerce.number().int().min(0).max(10000000).default(0)
+    }).parse(Object.fromEntries(new URL(request.url).searchParams));
+    return NextResponse.json(await contactList(input.q,input.status,input.list ?? null,input.offset), { headers: { "Cache-Control": "no-store" } });
+  } catch(error) { return apiError(error); }
 }
