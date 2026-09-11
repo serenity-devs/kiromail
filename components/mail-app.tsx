@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import Image from "next/image";
+import { ContactDetailView } from "./contact-detail";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
@@ -1066,6 +1067,7 @@ export function MailApp() {
   const router = useRouter();
   const pathname = usePathname();
   const section = panelSectionFromPathname(pathname) ?? "dashboard";
+  const detailContactId = section === "contacts" ? pathname.split("/")[2] : undefined;
   const [data, setData] = useState<AppData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -1294,7 +1296,8 @@ export function MailApp() {
                     compose={() => setComposeOpen(true)}
                   />
                 )}
-                {section === "contacts" && (
+                {section === "contacts" && detailContactId && <ContactDetailView key={detailContactId} contactId={detailContactId} />}
+                {section === "contacts" && !detailContactId && (
                   <ContactsView
                     data={data}
                     refresh={() => refresh(true)}
@@ -1997,9 +2000,10 @@ function ContactsView({ data, refresh, notify }: ViewProps) {
                     />
                   </td>
                   <td>
-                    <button
+                    <Link
                       className="contact-cell"
-                      onClick={() => setEditing(contact)}
+                      style={{ textDecoration: "none" }}
+                      href={`/suscriptores/${contact.id}`}
                     >
                       <span className="contact-avatar">
                         {(
@@ -2013,7 +2017,7 @@ function ContactsView({ data, refresh, notify }: ViewProps) {
                         </strong>
                         <small>{contact.email}</small>
                       </span>
-                    </button>
+                    </Link>
                   </td>
                   <td>
                     {[
@@ -2972,7 +2976,7 @@ function ListSubscriptionsView({
               {subscriptions.map((item) => (
                 <tr key={item.id}>
                   <td>
-                    <div className="list-subscriber-cell">
+                    <Link className="list-subscriber-cell" style={{ textDecoration: "none" }} href={`/suscriptores/${item.contact_id}`}>
                       <span className="contact-avatar">
                         {(item.first_name[0] || item.email[0]).toUpperCase()}
                       </span>
@@ -2983,7 +2987,7 @@ function ListSubscriptionsView({
                         </strong>
                         <small>{item.email}</small>
                       </span>
-                    </div>
+                    </Link>
                   </td>
                   {activeFields.map((field) => (
                     <td key={`${item.id}-${field.id}`}>

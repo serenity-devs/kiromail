@@ -33,5 +33,6 @@ export function panelSectionFromPathname(pathname: string) {
     .replace(/\/$/, "") || "/";
   if (normalized === "/") return "dashboard" as const;
   const parts = normalized.slice(1).split("/");
+  if (parts.length === 2 && parts[0] === "suscriptores" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(parts[1])) return "contacts";
   return parts.length === 1 ? panelSectionFromSlug(parts[0]) : null;
 }
