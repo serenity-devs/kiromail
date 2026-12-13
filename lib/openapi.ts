@@ -290,6 +290,13 @@ export const openApiDocument = {
     "/api/v1/operations/actions": {
       post: operation("Ejecutar una acción operativa", "Operaciones", { scope:"settings:write",requestBody:jsonBody(ref("OperationsAction")),responseSchema:ref("ActionResult"),description:"Reintenta o resuelve un trabajo agotado y ejecuta retención o reconciliación de blobs de forma auditada." }),
     },
+    "/api/v1/transactional/notifications": {
+      post: operation("Aceptar un aviso solicitado con caducidad y baja", "Transaccionales", {
+        scope: "transactional:send", status: "202", parameters: [idempotencyHeader],
+        requestBody: jsonBody(ref("RequestedNotification")), responseSchema: ref("MessageAccepted"),
+        description: "Solo clave API. Sin seguimiento local ni incorporación a listas. La aplicación comprueba la solicitud antes del envío.",
+      }),
+    },
     "/api/v1/transactional/send": {
       post: operation("Aceptar un mensaje transaccional", "Transaccionales", { scope: "transactional:send", status: "202", parameters: [idempotencyHeader], requestBody: jsonBody(ref("TransactionalSend"), { to: { email: "cliente@example.com", name: "Ana" }, subject: "Tu pedido está confirmado", html: "<h1>Pedido confirmado</h1>", metadata: { order_id: "A-1042" } }), responseSchema: ref("MessageAccepted"),description:"Compone y persiste el MIME definitivo antes de encolar. Rechaza con message_too_large si el tamaño codificado exacto supera TRANSACTIONAL_MIME_MAX_BYTES (40.000.000 por defecto para SES v2/SMTP)." }),
     },
@@ -471,6 +478,17 @@ export const openApiDocument = {
       CampaignPreflight: { type: "object", properties: { valid: { type: "boolean" }, errors: { type: "array", items: { type: "object", properties: { code: { type: "string" }, message: { type: "string" } } } }, warnings: { type: "array", items: { type: "object", additionalProperties: true } }, audience: { type: ["object", "null"], additionalProperties: true } } },
       CampaignLaunch: { type: "object", properties: { id: { type: "string", format: "uuid" }, status: { type: "string", example: "sending" }, recipients: { type: "integer" }, duplicate: { type: "boolean" } } },
       TransactionalAttachment: { type: "object", required: ["asset_id"], properties: { asset_id: { type: "string", format: "uuid", description: "Activo previamente cargado mediante /api/v1/assets." }, filename: { type: "string", maxLength: 240 }, disposition: { type: "string", enum: ["attachment", "inline"], default: "attachment" }, content_id: { type: "string", description: "CID para imágenes inline." } } },
+      RequestedNotification: {
+        type: "object", additionalProperties: false, required: ["to","subject","html","text","notification"],
+        properties: {
+          to: {type:"object",additionalProperties:false,required:["email"],properties:{email:{type:"string",format:"email"}}},
+          subject:{type:"string",maxLength:200},html:{type:"string"},text:{type:"string",maxLength:100000},
+          notification:{type:"object",additionalProperties:false,required:["topic","expires_at","unsubscribe_url"],properties:{
+            topic:{type:"string",pattern:"^[a-z][a-z0-9._-]{0,63}$"}, expires_at:{type:"string",format:"date-time"},
+            unsubscribe_url:{type:"string",format:"uri",pattern:"^https://",maxLength:800},
+          }},
+        },
+      },
       TransactionalSend: { type: "object", required: ["to"], oneOf: [{ required: ["template_key"] }, { required: ["template_version_id"] }, { required: ["subject", "html"] }], properties: { to: { type: "object", required: ["email"], properties: { email: { type: "string", format: "email" }, name: { type: "string" } } }, from: { type: "object", properties: { email: { type: "string", format: "email" }, name: { type: "string" } } }, reply_to: { type: "string", format: "email" }, template_key: { type: "string" }, template_version_id: { type: "string", format: "uuid" }, subject: { type: "string" }, html: { type: "string" }, text: { type: "string" }, variables: { type: "object", additionalProperties: { type: ["string", "number", "boolean", "null"] } }, metadata: { type: "object", additionalProperties: true }, track_opens: { type: "boolean" }, track_clicks: { type: "boolean" }, attachments: { type: "array", maxItems: 10, items: ref("TransactionalAttachment") } } },
       TransactionalBatch: { type: "object", required: ["messages"], properties: { messages: { type: "array", minItems: 1, maxItems: 100, items: ref("TransactionalSend") } } },
       TransactionalBatchItem: { type: "object", required: ["index"], properties: { index: { type: "integer", minimum: 0 }, id: { type: "string", format: "uuid" }, status: { type: "string" }, duplicate: { type: "boolean" }, error: { type: "object", properties: { code: { type: "string" }, message: { type: "string" } } } } },

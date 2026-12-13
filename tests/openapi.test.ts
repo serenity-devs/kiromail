@@ -30,6 +30,7 @@ test("OpenAPI document exposes the implemented public contract", () => {
     "/api/health/ready",
     "/api/metrics",
     "/api/v1/transactional/send",
+    "/api/v1/transactional/notifications",
     "/api/v1/transactional/batch",
     "/api/v1/transactional/batches/{id}",
     "/api/v1/transactional/messages/{id}/retry",

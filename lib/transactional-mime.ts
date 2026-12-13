@@ -14,6 +14,7 @@ export type TransactionalMimeInput = {
   from: { email: string; name?: string };
   to: { email: string; name?: string };
   replyTo?: string;
+  unsubscribeUrl?: string;
   subject: string;
   html: string;
   text: string;
@@ -44,6 +45,10 @@ export async function buildTransactionalMime(input: TransactionalMimeInput): Pro
     headers: {
       "X-KiroMail-Message": input.messageId,
       "X-KiroMail-Channel": "transactional",
+      ...(input.unsubscribeUrl ? {
+        "List-Unsubscribe": "<" + input.unsubscribeUrl + ">",
+        "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+      } : {}),
     },
     attachments: (input.attachments ?? []).map((item) => ({
       filename: item.filename,

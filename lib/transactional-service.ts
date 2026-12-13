@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { SESv2Client, SendEmailCommand } from "@aws-sdk/client-sesv2";
 import nodemailer from "nodemailer";
+import { notificationExpired, type NotificationOptions } from "./notification";
 import { env } from "./config";
 import { resolveStorageKey } from "./assets";
 import { readContent, storeContent } from "./content-storage";
@@ -22,6 +23,7 @@ export class TransactionalError extends Error {
 }
 
 export type TransactionalSendInput = {
+  notification?: NotificationOptions;
   to: { email: string; name?: string };
   from?: { email: string; name?: string };
   reply_to?: string;
@@ -54,6 +56,7 @@ type Settings = {
 };
 
 type MessageRow = {
+  notification_expires_at: Date | null;
   id: string;
   status: string;
   request_hash: string | null;
@@ -220,8 +223,13 @@ export async function acceptTransactionalMessage(input: TransactionalSendInput, 
     return { message: existing, duplicate: true };
   }
 
+  if (input.notification && notificationExpired(input.notification.expires_at)) {
+    throw new TransactionalError("El aviso ha caducado", 422, "notification_expired");
+  }
   const [suppression] = await sql<{ reason: string }[]>`
-    SELECT reason FROM suppressions WHERE lower(email)=lower(${input.to.email}) AND scope IN ('transactional','all') AND status='active' LIMIT 1
+    SELECT reason FROM suppressions WHERE lower(email)=lower(${input.to.email}) AND status='active'
+      AND (scope IN ('transactional','all') OR (${!!input.notification} AND reason IN ('bounce','complaint','privacy','merged')))
+    LIMIT 1
   `;
   if (suppression) throw new TransactionalError(`Destinatario suprimido: ${suppression.reason}`, 422, "recipient_suppressed");
 
@@ -239,8 +247,8 @@ export async function acceptTransactionalMessage(input: TransactionalSendInput, 
   validateHtml(content.html);
 
   const messageId = randomUUID();
-  const trackOpens = input.track_opens ?? config.transactional_track_opens;
-  const trackClicks = input.track_clicks ?? config.transactional_track_clicks;
+  const trackOpens = !input.notification && (input.track_opens ?? config.transactional_track_opens);
+  const trackClicks = !input.notification && (input.track_clicks ?? config.transactional_track_clicks);
   const localTrackingSource=(env.mailTransport??config.mail_transport)!=="ses"||config.ses_tracking_source==="local";
   const finalHtml = buildTransactionalTrackedHtml({ html: content.html, messageId, trackOpens:trackOpens&&localTrackingSource, trackClicks:trackClicks&&localTrackingSource });
   const finalText = content.text || htmlToText(content.html) || content.subject;
@@ -252,6 +260,7 @@ export async function acceptTransactionalMessage(input: TransactionalSendInput, 
     to:{email:input.to.email,name:input.to.name},
     replyTo,
     subject:content.subject,
+    unsubscribeUrl:input.notification?.unsubscribe_url,
     html:finalHtml,
     text:finalText,
     attachments:await resolvedAttachmentPayloads(attachments),
@@ -274,12 +283,12 @@ export async function acceptTransactionalMessage(input: TransactionalSendInput, 
         INSERT INTO outbound_messages (
           id, kind, contact_id, template_version_id, to_email, to_name, from_email, from_name, reply_to, subject,
           status, html_blob_id, text_blob_id, mime_blob_id, mime_byte_size, variables, metadata, track_opens, track_clicks,
-          idempotency_scope, idempotency_key, request_hash, batch_id, batch_position, accepted_at, queued_at
+          idempotency_scope, idempotency_key, request_hash, batch_id, batch_position, notification_expires_at, accepted_at, queued_at
         ) VALUES (
           ${messageId}, 'transactional', ${contactId}, ${content.templateVersionId}, ${input.to.email}, ${input.to.name ?? ""},
           ${fromEmail}, ${fromName}, ${replyTo}, ${content.subject}, 'queued', ${htmlBlob.id}, ${textBlob.id}, ${mimeBlob.id}, ${mimeByteSize},
           ${tx.json(storedVariables)}, ${tx.json(storedMetadata)}, ${trackOpens}, ${trackClicks},
-          ${scope}, ${idempotencyKey}, ${hash}, ${placement?.batchId??null}, ${placement?.position??null}, ${acceptedAt}, now()
+          ${scope}, ${idempotencyKey}, ${hash}, ${placement?.batchId??null}, ${placement?.position??null}, ${input.notification?.expires_at ?? null}, ${acceptedAt}, now()
         ) RETURNING *
       `;
       for(const attachment of attachments)await tx`INSERT INTO message_attachments(message_id,blob_id,asset_id,filename,content_type,disposition,content_id)VALUES(${messageId},NULL,${attachment.assetId},${attachment.filename},${attachment.contentType},${attachment.disposition},${attachment.contentId})`;
@@ -330,6 +339,8 @@ export async function retryTransactionalMessage(sourceId:string,idempotencyKey:s
   }
   const[source]=await sql<MessageRow[]>`SELECT * FROM outbound_messages WHERE id=${sourceId} AND kind='transactional'`;
   if(!source)throw new TransactionalError("Mensaje no encontrado",404,"not_found");
+  // A new send requires the application to re-check the current subscription.
+  if(source.notification_expires_at) throw new TransactionalError("Los avisos requieren una solicitud vigente",409,"retry_not_allowed");
   const config=await settings();
   if(config.global_sending_paused)throw new TransactionalError("Los envíos están pausados globalmente por un administrador",503,"sending_paused");
   if(!senderIsAllowed(source.from_email,config))throw new TransactionalError("El remitente no está en la lista permitida",422,"sender_not_allowed");
@@ -388,6 +399,21 @@ export async function retryTransactionalMessage(sourceId:string,idempotencyKey:s
   return{message,duplicate:false};
 }
 
+// Only expire unclaimed messages. A racing worker may already be sending one.
+async function expireQueuedNotification(messageId: string) {
+  await sql`
+    WITH expired AS (
+      UPDATE outbound_messages SET status='failed', failure_code='notification_expired',
+        failure_reason='Aviso caducado', updated_at=now()
+      WHERE id=${messageId} AND status='queued' AND notification_expires_at<=now() AND ses_message_id IS NULL
+      RETURNING id
+    )
+    INSERT INTO email_events (event_key,message_id,type,source,payload)
+    SELECT ${eventKey({messageId,type:"failed"})},id,'failed','worker','{"code":"notification_expired"}'::jsonb FROM expired
+    ON CONFLICT (event_key) DO NOTHING
+  `;
+}
+
 export async function sendTransactionalMessage(messageId: string) {
   const [message] = await sql<(MessageRow & { configuration_set: string; configured_transport: "smtp" | "ses";aws_region:string;global_sending_paused:boolean })[]>`
     SELECT m.*, COALESCE(NULLIF(s.ses_transactional_configuration_set,''),s.ses_configuration_set) AS configuration_set,
@@ -397,8 +423,14 @@ export async function sendTransactionalMessage(messageId: string) {
   `;
   if (!message || message.status !== "queued" || message.ses_message_id) return { skipped: true };
   if(message.global_sending_paused)return{skipped:true,paused:true};
+  if (notificationExpired(message.notification_expires_at)) {
+    await expireQueuedNotification(messageId);
+    return { skipped: true };
+  }
   const [suppression] = await sql<{ reason: string }[]>`
-    SELECT reason FROM suppressions WHERE lower(email)=lower(${message.to_email}) AND scope IN ('transactional','all') AND status='active' LIMIT 1
+    SELECT reason FROM suppressions WHERE lower(email)=lower(${message.to_email}) AND status='active'
+      AND (scope IN ('transactional','all') OR (${!!message.notification_expires_at} AND reason IN ('bounce','complaint','privacy','merged')))
+    LIMIT 1
   `;
   if (suppression) throw new TransactionalError(`Destinatario suprimido: ${suppression.reason}`, 422, "recipient_suppressed");
   const [htmlResult, textResult,mimeResult] = await Promise.all([
@@ -411,6 +443,7 @@ export async function sendTransactionalMessage(messageId: string) {
   const text = textResult?.content.toString("utf8") || message.subject;
   const attachments=await attachmentPayloads(messageId);
   let mime=mimeResult?.content;
+  if(!mime && message.notification_expires_at) throw new Error("Falta el MIME original del aviso");
   if(!mime){
     mime=await buildTransactionalMime({
       messageId,
@@ -431,9 +464,13 @@ export async function sendTransactionalMessage(messageId: string) {
   if(message.mime_byte_size!==null&&Number(message.mime_byte_size)!==mimeByteSize)throw new Error("El MIME persistido no coincide con el tamaño registrado");
   const [claimed] = await sql<{ id: string;attempt_count:number }[]>`
     UPDATE outbound_messages SET status='processing', attempt_count=attempt_count+1, processed_at=COALESCE(processed_at,now()), updated_at=now()
-    WHERE id=${messageId} AND status='queued' AND ses_message_id IS NULL RETURNING id,attempt_count
+    WHERE id=${messageId} AND status='queued' AND ses_message_id IS NULL
+      AND (notification_expires_at IS NULL OR notification_expires_at > now()) RETURNING id,attempt_count
   `;
-  if (!claimed) return { skipped: true };
+  if (!claimed) {
+    if (message.notification_expires_at) await expireQueuedNotification(messageId);
+    return { skipped: true };
+  }
   await sql`
     INSERT INTO email_events (event_key, message_id, type, source, payload)
     VALUES (${eventKey({ messageId, type: "processed" })}, ${messageId}, 'processed', 'worker', '{}')
